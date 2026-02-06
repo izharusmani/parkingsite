@@ -395,9 +395,9 @@ class UserApiController extends Controller
             $userData->phone_no = $request->phone_no;
             $message = $password . ' your verification code.';
             try {
-                $account_sid = 'xxxxxxxxx'; //env("TWILIO_SID");
-                $auth_token = 'xxxxxxxx'; //env("TWILIO_AUTH_TOKEN");
-                $twilio_number = '+16206282371'; //'+918356909497'; //env("TWILIO_NUMBER");
+                $account_sid = env("TWILIO_SID");
+                $auth_token = env("TWILIO_AUTH_TOKEN");
+                $twilio_number = env("TWILIO_NUMBER");
                 $client = new Client($account_sid, $auth_token);
                 $client->messages->create(
                     $request->phone_no,
