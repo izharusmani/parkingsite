@@ -1,0 +1,320 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Services\ParkingSyncService;
+use App\ParkingBooking;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+
+class ParkingSyncApiController extends Controller
+{
+    protected $syncService;
+
+    public function __construct(ParkingSyncService $syncService)
+    {
+        $this->syncService = $syncService;
+    }
+
+    /**
+     * Manual sync - push local changes to server and pull server changes to local
+     */
+    public function manualSync(Request $request)
+    {
+        try {
+            // Check if server is available first
+            $isServerAvailable = $this->syncService->isServerAvailable();
+            
+            if (!$isServerAvailable) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Server is currently unavailable. Please check your internet connection.',
+                    'is_online' => false
+                ], 503);
+            }
+
+            // First, push local changes to server (Local → Production)
+            $syncResult = $this->syncService->syncToServer();
+            
+            // Then, pull server changes to local (Production → Local)
+            $receiveResult = $this->syncService->syncFromServer();
+
+            $status = $this->syncService->getSyncStatus();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Two-way sync completed successfully',
+                'to_server' => $syncResult,    // Local → Production
+                'from_server' => $receiveResult, // Production → Local
+                'status' => $status,
+                'is_online' => true
+            ]);
+
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Sync failed: ' . $e->getMessage(),
+                'is_online' => $this->checkInternetConnection()
+            ], 500);
+        }
+    }
+
+    /**
+     * Check sync status
+     */
+    public function checkSyncStatus()
+    {
+        try {
+            $status = $this->syncService->getSyncStatus();
+            
+            return response()->json([
+                'success' => true,
+                'status' => $status,
+                'is_online' => $this->syncService->isServerAvailable(),
+                'internet_connection' => $this->checkInternetConnection()
+            ]);
+            
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Failed to get sync status: ' . $e->getMessage(),
+                'is_online' => false
+            ], 500);
+        }
+    }
+
+    /**
+     * Force local update - for staff when server is down
+     */
+    public function forceLocalUpdate(Request $request)
+    {
+        try {
+            $validator = Validator::make($request->all(), [
+                'user_id' => 'required|integer|exists:users,id',
+                'owner_id' => 'required|integer|exists:users,id',
+                'space_id' => 'required|integer|exists:parking_space,id',
+                'vehicle_id' => 'required|integer|exists:user_vehicle,id',
+                'slot_id' => 'required|integer|exists:space_slot,id',
+                'payment_type' => 'required|string|in:cash,card,wallet,upi',
+                'payment_status' => 'required|string|in:pending,completed,failed,refunded',
+                'status' => 'required|string|in:booked,arrived,completed,cancelled',
+                'arriving_time' => 'required|date',
+                'leaving_time' => 'required|date|after:arriving_time',
+                'total_amount' => 'required|numeric|min:0',
+                'base_price' => 'required|numeric|min:0',
+                'tax' => 'numeric|min:0',
+                'discount' => 'numeric|min:0',
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json([
+                    'success' => false,
+                    'errors' => $validator->errors(),
+                    'message' => 'Validation failed'
+                ], 422);
+            }
+
+            // Generate order number
+            $orderNo = 'OFFLINE-' . time() . '-' . rand(1000, 9999);
+
+            $bookingData = array_merge($validator->validated(), [
+                'order_no' => $orderNo,
+                'sync_status' => ParkingBooking::SYNC_PENDING,
+                'is_offline' => true,
+                'sync_attempts' => 0,
+                'last_sync_attempt' => null,
+                'server_id' => null
+            ]);
+
+            $booking = ParkingBooking::create($bookingData);
+
+            // Log the offline creation
+            \Log::info('Offline booking created', [
+                'local_id' => $booking->id,
+                'order_no' => $booking->order_no,
+                'user_id' => $booking->user_id,
+                'created_at' => now()
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Local entry created successfully. Will sync when server is available.',
+                'data' => [
+                    'local_id' => $booking->id,
+                    'order_no' => $booking->order_no,
+                    'sync_status' => 'pending',
+                    'is_offline' => true,
+                    'created_at' => $booking->created_at
+                ]
+            ]);
+
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Failed to create local entry: ' . $e->getMessage(),
+                'is_online' => $this->checkInternetConnection()
+            ], 500);
+        }
+    }
+
+    /**
+     * Force sync - clear cache and retry failed syncs
+     */
+    public function forceSync(Request $request)
+    {
+        try {
+            // Clear token cache to force reauthentication
+            cache()->forget('api_sync_token');
+            
+            // Also clear last sync time to force full sync
+            cache()->forget('last_sync_time');
+
+            // Perform full two-way sync
+            $syncResult = $this->syncService->syncToServer();
+            $receiveResult = $this->syncService->syncFromServer();
+            
+            return response()->json([
+                'success' => $syncResult['success'] && $receiveResult['success'],
+                'message' => 'Force sync completed',
+                'to_server' => $syncResult,
+                'from_server' => $receiveResult,
+                'is_online' => $this->syncService->isServerAvailable()
+            ]);
+            
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Force sync failed: ' . $e->getMessage(),
+                'is_online' => $this->checkInternetConnection()
+            ], 500);
+        }
+    }
+
+    /**
+     * Get pending sync records
+     */
+    public function getPendingRecords(Request $request)
+    {
+        try {
+            $pending = ParkingBooking::where('sync_status', ParkingBooking::SYNC_PENDING)
+                ->orWhere('sync_status', ParkingBooking::SYNC_FAILED)
+                ->orderBy('created_at', 'asc')
+                ->get(['id', 'order_no', 'sync_status', 'sync_attempts', 'created_at', 'last_sync_attempt']);
+
+            return response()->json([
+                'success' => true,
+                'data' => $pending,
+                'count' => $pending->count(),
+                'is_online' => $this->syncService->isServerAvailable()
+            ]);
+            
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Failed to get pending records: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Retry specific failed record
+     */
+    public function retryRecord(Request $request, $id)
+    {
+        try {
+            $record = ParkingBooking::findOrFail($id);
+            
+            if (!in_array($record->sync_status, [ParkingBooking::SYNC_PENDING, ParkingBooking::SYNC_FAILED])) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Record is not in pending or failed state'
+                ], 400);
+            }
+
+            // Reset sync attempts and try again
+            $record->update([
+                'sync_attempts' => 0,
+                'last_sync_attempt' => null
+            ]);
+
+            // Use the public pushRecord method
+            $result = $this->syncService->pushRecord($record);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Record sync retried successfully',
+                'record_id' => $id,
+                'sync_status' => $record->fresh()->sync_status
+            ]);
+            
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Failed to retry record: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Check internet connection
+     */
+    private function checkInternetConnection()
+    {
+        try {
+            // Check multiple endpoints for better reliability
+            $endpoints = [
+                'www.google.com:80',
+                '8.8.8.8:53', // Google DNS
+                '1.1.1.1:53'  // Cloudflare DNS
+            ];
+
+            foreach ($endpoints as $endpoint) {
+                list($host, $port) = explode(':', $endpoint);
+                $connected = @fsockopen($host, $port, $errno, $errstr, 5);
+                
+                if ($connected) {
+                    fclose($connected);
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (\Exception $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Handle webhook from server for push updates
+     */
+    public function handleWebhook(Request $request)
+    {
+        try {
+            // Verify webhook signature if needed
+            $signature = $request->header('X-Signature');
+            $payload = $request->all();
+
+            // Process the webhook data
+            if (isset($payload['data']) && is_array($payload['data'])) {
+                $this->syncService->processServerRecords($payload['data']);
+                
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Webhook processed successfully'
+                ]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'error' => 'Invalid webhook payload'
+            ], 400);
+
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Webhook processing failed: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+}

@@ -1,0 +1,41 @@
+/* ul.navbar-nav > .nav-item:nth-child(3), ul.navbar-nav > .nav-item:nth-child(1) {
+    display: none;
+}  */
+
+/* .card-body form input, .card-body form select, .card-body form {color: #000 !important;}
+ul.navbar-nav > li.nav-item:nth-child(1), ul.navbar-nav > li.nav-item:nth-child(3) {
+    display: none;
+} */
+.card_summary_parking {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 15px;
+    width: 100%;
+    flex-wrap: wrap;
+}
+.card_summary_parking .card {
+    flex: 0 0 32%;
+    width: 32%;
+}
+.card_summary_parking .card.shadow-sm h5 {
+    color: #fff;
+}
+.card_summary_parking .card-body {
+    padding: 0;
+}
+.card_summary_parking .card-body table {
+    width: 100%;
+}
+.card_summary_parking .card-body tr th, .card_summary_parking .card-body tr td {
+    padding: 10px 0;
+    width: 80px;
+    text-align: center;
+}
+.card-header.header_month_infor {
+    padding: 15px;
+    background-color: #172b4d;
+    border-bottom: 1px solid #dddddd;
+    color: #fff;
+    font-size: 16px;
+}

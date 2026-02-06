@@ -1,0 +1,6 @@
+brand,model,color,vehicle_no,vehicle_type_id,default_vehicle
+Toyota,Corolla,White,GJ01AB1234,1,1
+Honda,Civic,Black,GJ02XY5678,2,0
+Hyundai,Creta,Blue,GJ03CD4321,1,0
+Tata,Nexon,Red,GJ04EF7890,3,0
+Ford,EcoSport,Gray,GJ05GH1111,2,0

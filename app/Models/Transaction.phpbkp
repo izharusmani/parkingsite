@@ -1,0 +1,165 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Transaction extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'user_id',
+        'parking_space_id',
+        'vehicle_id',
+        'in_time',
+        'out_time',
+        'vehicle_number',
+        'actual_amount',
+        'collected_amount',
+        'transaction_date',
+        'status',
+        // New fields for Toll Plaza integration
+        'msg_id',
+        'org_id',
+        'txn_id',
+        'type', // SyncTime, Hbt, FETCH, Query, DEBIT, PARKING_ENTRY, PARKING_EXIT
+        'request_timestamp',
+        'response_timestamp',
+        'request_payload',
+        'response_payload',
+        'tag_id',
+        'approval_num',
+        'fare_type',
+        'payment_mode',
+        'plaza_id',
+        'lane_id',
+        'resp_code',
+        'bank_reference'
+    ];
+
+    protected $casts = [
+        'in_time' => 'datetime',
+        'out_time' => 'datetime',
+        'transaction_date' => 'date',
+        'request_timestamp' => 'datetime',
+        'response_timestamp' => 'datetime',
+        'request_payload' => 'array',
+        'response_payload' => 'array',
+        'actual_amount' => 'decimal:2',
+        'collected_amount' => 'decimal:2',
+    ];
+
+    /**
+     * Relationship with AppUsers (Who made the transaction)
+     */
+    public function user()
+    {
+        return $this->belongsTo(AppUsers::class, 'user_id');
+    }
+
+    /**
+     * Relationship with ParkingSpace
+     */
+    public function parkingSpace()
+    {
+        return $this->belongsTo(ParkingSpace::class, 'parking_space_id', 'id');
+    }
+
+    /**
+     * Relationship with VehicleType
+     */
+    public function vehicleType()
+    {
+        return $this->belongsTo(VehicleType::class, 'vehicle_id', 'id');
+    }
+
+    /**
+     * Relationship with RateChart (Parking pricing model)
+     */
+    public function rateChart()
+    {
+        return $this->belongsTo(RateChart::class);
+    }
+
+    /**
+     * Relationship with CashCollection (Tracking cash collected)
+     */
+    public function cashCollection()
+    {
+        return $this->hasOne(CashCollection::class);
+    }
+
+    /**
+     * Scope for Toll Plaza API transactions
+     */
+    public function scopeTollPlaza($query)
+    {
+        return $query->whereIn('type', ['SyncTime', 'Hbt', 'FETCH', 'Query', 'DEBIT']);
+    }
+
+    /**
+     * Scope for Parking transactions
+     */
+    public function scopeParking($query)
+    {
+        return $query->whereIn('type', ['PARKING_ENTRY', 'PARKING_EXIT']);
+    }
+
+    /**
+     * Scope for Successful transactions
+     */
+    public function scopeSuccessful($query)
+    {
+        return $query->where('status', 'SUCCESS');
+    }
+
+    /**
+     * Scope for Failed transactions
+     */
+    public function scopeFailed($query)
+    {
+        return $query->where('status', 'FAILED');
+    }
+
+    /**
+     * Get transactions by tag ID
+     */
+    public function scopeByTag($query, $tagId)
+    {
+        return $query->where('tag_id', $tagId);
+    }
+
+    /**
+     * Get transactions by message ID
+     */
+    public function scopeByMsgId($query, $msgId)
+    {
+        return $query->where('msg_id', $msgId);
+    }
+
+    /**
+     * Check if transaction is successful
+     */
+    public function isSuccessful()
+    {
+        return $this->status === 'SUCCESS';
+    }
+
+    /**
+     * Check if transaction is a parking transaction
+     */
+    public function isParkingTransaction()
+    {
+        return in_array($this->type, ['PARKING_ENTRY', 'PARKING_EXIT']);
+    }
+
+    /**
+     * Check if transaction is a toll plaza API transaction
+     */
+    public function isTollPlazaTransaction()
+    {
+        return in_array($this->type, ['SyncTime', 'Hbt', 'FETCH', 'Query', 'DEBIT']);
+    }
+}

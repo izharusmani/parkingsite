@@ -1,0 +1,483 @@
+<?php
+
+namespace App\Services;
+
+use App\ParkingBooking;
+use App\User;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
+
+class ParkingSyncService
+{
+    protected $apiBaseUrl;
+    protected $authToken;
+    protected $serverToken;
+
+    public function __construct()
+    {
+        $this->apiBaseUrl = config('services.sync.api_url');
+        $this->authToken = $this->getAuthToken();
+        $this->serverToken = $this->getServerToken();
+        
+        Log::info("Sync service initialized. API URL: " . $this->apiBaseUrl);
+    }
+
+    private function getAuthToken()
+    {
+        // This token is for YOUR Laravel app's API (Passport)
+        if (Auth::check() && Auth::user()->tokens) {
+            return Auth::user()->tokens()->first()->token ?? null;
+        }
+
+        $staticApiKey = config('services.sync.api_key', env('SYNC_API_KEY'));
+        if ($staticApiKey) {
+            return $staticApiKey;
+        }
+
+        return $this->getTokenFromDirectLogin();
+    }
+
+    private function getServerToken()
+    {
+        // This token is for the EXTERNAL SERVER API (devpark.fyagroup.com)
+        return Cache::remember('server_api_token', 3500, function() {
+            $curl = curl_init();
+
+            curl_setopt_array($curl, array(
+                CURLOPT_URL => 'https://devpark.fyagroup.com/api/owner/login',
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_ENCODING => '',
+                CURLOPT_MAXREDIRS => 10,
+                CURLOPT_TIMEOUT => 0,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+                CURLOPT_CUSTOMREQUEST => 'POST',
+                CURLOPT_POSTFIELDS => 'email=sitemanager%40gmail.com&password=123456&device_token=dsfgdsfg&type=owner',
+                CURLOPT_HTTPHEADER => array(
+                    'Content-Type: application/x-www-form-urlencoded'
+                ),
+                // Disable SSL verification to avoid certificate issues
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYHOST => false,
+            ));
+
+            $response = curl_exec($curl);
+            
+            if (curl_errno($curl)) {
+                $error = curl_error($curl);
+                curl_close($curl);
+                throw new \Exception("cURL Error: " . $error);
+            }
+            
+            $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            curl_close($curl);
+            
+            if ($httpCode !== 200) {
+                throw new \Exception("Server login failed with HTTP code: " . $httpCode);
+            }
+            
+            $responseData = json_decode($response, true);
+            
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                throw new \Exception("JSON decode error: " . json_last_error_msg());
+            }
+            
+            if (isset($responseData['success']) && 
+                $responseData['success'] === true && 
+                isset($responseData['data']['token'])) {
+                
+                Log::info("✅ Successfully obtained server token");
+                return $responseData['data']['token'];
+            }
+            
+            throw new \Exception("Failed to obtain server token from response: " . json_encode($responseData));
+        });
+    }
+
+    private function getTokenFromDirectLogin()
+    {
+        $cacheKey = 'api_sync_token';
+        
+        return Cache::remember($cacheKey, 3600, function() {
+            try {
+                $email = config('services.sync.email', env('SYNC_EMAIL'));
+                $password = config('services.sync.password', env('SYNC_PASSWORD'));
+                
+                Log::info("Attempting direct login for: " . $email);
+                
+                $user = User::where('email', $email)->first();
+                if (!$user) {
+                    throw new \Exception("User not found with email: " . $email);
+                }
+
+                if (!Hash::check($password, $user->password)) {
+                    throw new \Exception("Invalid password for user: " . $email);
+                }
+
+                if ($user->verified != 1) {
+                    throw new \Exception("User not verified: " . $email);
+                }
+
+                $token = $user->createToken('ParkingSyncService')->accessToken;
+
+                $deviceToken = config('app.device_id', env('DEVICE_ID', gethostname()));
+                if ($deviceToken) {
+                    $user->device_token = $deviceToken;
+                    $user->save();
+                }
+
+                return $token;
+            } catch (\Exception $e) {
+                Log::error('Direct login failed: ' . $e->getMessage());
+                throw $e;
+            }
+        });
+    }
+
+    public function syncToServer()
+    {
+        try {
+            $pendingRecords = ParkingBooking::where('sync_status', ParkingBooking::SYNC_PENDING)
+                ->orWhere('sync_status', ParkingBooking::SYNC_FAILED)
+                ->get();
+
+            $successCount = 0;
+            $failCount = 0;
+
+            foreach ($pendingRecords as $record) {
+                try {
+                    $this->pushRecordToServer($record);
+                    $successCount++;
+                } catch (\Exception $e) {
+                    $failCount++;
+                    Log::error("Failed to sync record {$record->id}: " . $e->getMessage());
+                }
+            }
+
+            return [
+                'success' => true,
+                'synced' => $successCount,
+                'failed' => $failCount,
+                'total' => count($pendingRecords)
+            ];
+        } catch (\Exception $e) {
+            Log::error('Sync to server failed: ' . $e->getMessage());
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    public function syncFromServer()
+    {
+        try {
+            $lastSync = $this->getLastSuccessfulSync();
+            $allRecords = [];
+            $deviceId = config('app.device_id', gethostname());
+
+            Log::info("🚀 Starting sync from server", [
+                'last_sync' => $lastSync ? $lastSync->toDateTimeString() : null,
+                'device_id' => $deviceId
+            ]);
+
+            // Use the SERVER token for external API calls
+            $serverToken = $this->getServerToken();
+            
+            if (!$serverToken) {
+                throw new \Exception("Failed to obtain server token");
+            }
+
+            do {
+                Log::info("➡️ Sending sync request to external server", [
+                    'url' => $this->apiBaseUrl . '/api/sync/bookings',
+                    'last_sync' => $lastSync ? $lastSync->format('Y-m-d H:i:s') : null,
+                    'device_id' => $deviceId,
+                    'token' => substr($serverToken, 0, 10) . '...'
+                ]);
+
+                $response = Http::withToken($serverToken)
+                    ->withOptions([
+                        'verify' => false, // Disable SSL verification
+                        'timeout' => 30,
+                    ])
+                    ->retry(3, 100)
+                    ->get($this->apiBaseUrl . '/api/sync/bookings', [
+                        'last_sync' => $lastSync ? $lastSync->format('Y-m-d H:i:s') : null,
+                        'device_id' => $deviceId
+                    ]);
+
+                // Handle 401: refresh SERVER token
+                if ($response->status() === 401) {
+                    Log::warning("⚠️ Server authentication failed, refreshing server token");
+                    Cache::forget('server_api_token');
+                    $serverToken = $this->getServerToken();
+                    if (!$serverToken) {
+                        throw new \Exception("Failed to refresh server token after 401");
+                    }
+                    continue; // retry this batch
+                }
+
+                if (!$response->successful()) {
+                    $errorMsg = 'Server error: ' . $response->status() . ' - ' . $response->body();
+                    Log::error($errorMsg);
+                    return ['success' => false, 'error' => $errorMsg];
+                }
+
+                $data = $response->json();
+                $serverRecords = $data['data'] ?? [];
+                $allRecords = array_merge($allRecords, $serverRecords);
+
+                Log::info("📥 Received batch", [
+                    'count' => count($serverRecords),
+                    'has_more' => $data['has_more'] ?? false
+                ]);
+
+                // Process and save the records locally
+                $this->processServerRecords($serverRecords);
+
+                // Update lastSync for next batch
+                $lastSync = now();
+            } while (!empty($data['has_more']));
+
+            // Update last sync timestamp in cache
+            Cache::put('last_sync_time', $lastSync, 86400);
+            Log::info("✅ Sync completed", [
+                'total_processed' => count($allRecords),
+                'final_last_sync' => $lastSync->toDateTimeString()
+            ]);
+
+            return [
+                'success' => true,
+                'received' => count($allRecords),
+                'message' => 'Sync from server completed'
+            ];
+
+        } catch (\Exception $e) {
+            Log::error('❌ Sync from server failed: ' . $e->getMessage(), [
+                'trace' => $e->getTraceAsString()
+            ]);
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    private function pushRecordToServer(ParkingBooking $record)
+    {
+        $payload = $this->prepareSyncPayload($record);
+        
+        // Use SERVER token for external API calls
+        $serverToken = $this->getServerToken();
+        
+        if (!$serverToken) {
+            throw new \Exception("Failed to obtain server token for push");
+        }
+
+        $response = Http::withToken($serverToken)
+            ->withOptions([
+                'verify' => false, // Disable SSL verification
+                'timeout' => 30,
+            ])
+            ->retry(2, 100)
+            ->post($this->apiBaseUrl . '/api/sync/bookings', $payload);
+
+        if ($response->successful()) {
+            $serverData = $response->json();
+            $record->update([
+                'sync_status' => ParkingBooking::SYNC_COMPLETED,
+                'server_id' => $serverData['id'] ?? $record->id,
+                'last_sync_at' => now(),
+                'is_offline' => false,
+                'sync_attempts' => 0
+            ]);
+            return true;
+        } else {
+            $attempts = $record->sync_attempts + 1;
+            $record->update([
+                'sync_status' => ParkingBooking::SYNC_FAILED,
+                'sync_attempts' => $attempts,
+                'last_sync_attempt' => now()
+            ]);
+
+            if ($response->status() === 401) {
+                Cache::forget('server_api_token');
+                throw new \Exception('Server authentication failed');
+            }
+
+            throw new \Exception('Server rejected record: ' . $response->status() . ' - ' . $response->body());
+        }
+    }
+
+    private function processServerRecords(array $serverRecords)
+    {
+        $processedCount = 0;
+        foreach ($serverRecords as $serverRecord) {
+            try {
+                $this->createOrUpdateLocalRecord($serverRecord);
+                $processedCount++;
+            } catch (\Exception $e) {
+                Log::error("Failed to process server record: " . $e->getMessage());
+            }
+        }
+        return $processedCount;
+    }
+
+    private function createOrUpdateLocalRecord(array $serverRecord)
+    {
+        $localRecord = ParkingBooking::where('server_id', $serverRecord['id'])->first();
+
+        if (!$localRecord) {
+            $localRecord = ParkingBooking::where('order_no', $serverRecord['order_no'])
+                ->where('user_id', $serverRecord['user_id'])
+                ->where('space_id', $serverRecord['space_id'])
+                ->first();
+        }
+
+        $localData = $this->mapServerToLocal($serverRecord);
+
+        if ($localRecord) {
+            if ($this->hasConflict($localRecord, $serverRecord)) {
+                $this->resolveConflict($localRecord, $serverRecord);
+            } else {
+                $localRecord->update($localData);
+            }
+        } else {
+            ParkingBooking::create($localData);
+        }
+    }
+
+    private function hasConflict($localRecord, $serverRecord)
+    {
+        $serverUpdated = Carbon::parse($serverRecord['updated_at']);
+        return $localRecord->sync_status === ParkingBooking::SYNC_PENDING &&
+               $localRecord->updated_at->lt($serverUpdated);
+    }
+
+    private function resolveConflict($localRecord, $serverRecord)
+    {
+        $localRecord->update(array_merge(
+            $this->mapServerToLocal($serverRecord),
+            [
+                'conflict_resolved' => true,
+                'last_sync_at' => now(),
+                'sync_status' => ParkingBooking::SYNC_COMPLETED
+            ]
+        ));
+    }
+
+    private function prepareSyncPayload(ParkingBooking $record)
+    {
+        $arrivingTime = $record->arriving_time instanceof Carbon
+            ? $record->arriving_time->format('Y-m-d H:i:s')
+            : $record->arriving_time;
+
+        $leavingTime = $record->leaving_time instanceof Carbon
+            ? $record->leaving_time->format('Y-m-d H:i:s')
+            : $record->leaving_time;
+
+        return [
+            'local_id' => $record->id,
+            'order_no' => $record->order_no,
+            'user_id' => $record->user_id,
+            'owner_id' => $record->owner_id,
+            'space_id' => $record->space_id,
+            'vehicle_id' => $record->vehicle_id,
+            'payment_type' => $record->payment_type,
+            'payment_status' => $record->payment_status,
+            'status' => $record->status,
+            'arriving_time' => $arrivingTime,
+            'leaving_time' => $leavingTime,
+            'total_amount' => $record->total_amount,
+            'tax' => $record->tax,
+            'base_price' => $record->base_price,
+            'discount' => $record->discount,
+            'payment_token' => $record->payment_token,
+            'sync_timestamp' => now()->format('Y-m-d H:i:s'),
+            'device_id' => config('app.device_id', gethostname()),
+            'sync_action' => 'create_or_update'
+        ];
+    }
+
+    private function mapServerToLocal(array $serverRecord)
+    {
+        $arrivingTime = $serverRecord['arriving_time'];
+        $leavingTime = $serverRecord['leaving_time'];
+
+        if (is_string($arrivingTime) && str_contains($arrivingTime, 'T')) {
+            $arrivingTime = Carbon::parse($arrivingTime)->format('Y-m-d H:i:s');
+        }
+        if (is_string($leavingTime) && str_contains($leavingTime, 'T')) {
+            $leavingTime = Carbon::parse($leavingTime)->format('Y-m-d H:i:s');
+        }
+
+        return [
+            'server_id' => $serverRecord['id'],
+            'order_no' => $serverRecord['order_no'],
+            'user_id' => $serverRecord['user_id'],
+            'owner_id' => $serverRecord['owner_id'],
+            'space_id' => $serverRecord['space_id'],
+            'vehicle_id' => $serverRecord['vehicle_id'],
+            'payment_type' => $serverRecord['payment_type'],
+            'payment_status' => $serverRecord['payment_status'],
+            'status' => $serverRecord['status'],
+            'arriving_time' => $arrivingTime,
+            'leaving_time' => $leavingTime,
+            'total_amount' => $serverRecord['total_amount'],
+            'tax' => $serverRecord['tax'],
+            'base_price' => $serverRecord['base_price'],
+            'discount' => $serverRecord['discount'],
+            'payment_token' => $serverRecord['payment_token'],
+            'sync_status' => ParkingBooking::SYNC_COMPLETED,
+            'last_sync_at' => now(),
+            'is_offline' => false,
+            'created_at' => $serverRecord['created_at'] ?? now(),
+            'updated_at' => $serverRecord['updated_at'] ?? now()
+        ];
+    }
+
+    private function getLastSuccessfulSync()
+    {
+        return Cache::get('last_sync_time', now()->subDays(30));
+    }
+
+    public function isServerAvailable()
+    {
+        try {
+            // Use SERVER token for external server health check
+            $serverToken = $this->getServerToken();
+            
+            $response = Http::withToken($serverToken)
+                ->withOptions(['verify' => false]) // Disable SSL verification
+                ->timeout(10)
+                ->get($this->apiBaseUrl . '/api/health');
+
+            return $response->successful();
+        } catch (\Exception $e) {
+            Log::error('Server availability check failed: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    public function getSyncStatus()
+    {
+        return [
+            'pending' => ParkingBooking::where('sync_status', ParkingBooking::SYNC_PENDING)->count(),
+            'failed' => ParkingBooking::where('sync_status', ParkingBooking::SYNC_FAILED)->count(),
+            'completed' => ParkingBooking::where('sync_status', ParkingBooking::SYNC_COMPLETED)->count(),
+            'last_sync' => $this->getLastSuccessfulSync(),
+            'server_available' => $this->isServerAvailable()
+        ];
+    }
+
+    public function clearAuthCache()
+    {
+        Cache::forget('api_sync_token');
+        Cache::forget('server_api_token');
+        $this->authToken = $this->getAuthToken();
+        $this->serverToken = $this->getServerToken();
+        return [
+            'app_token' => $this->authToken,
+            'server_token' => $this->serverToken
+        ];
+    }
+}
