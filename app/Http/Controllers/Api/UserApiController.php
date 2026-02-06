@@ -64,7 +64,7 @@ class UserApiController extends Controller
         try {
             $app = AdminSetting::get(['id', 'notification','app_id','rest_api_key','user_auth_key','owner_app_id',
             'owner_rest_api_key','owner_auth_key','guard_app_id','guard_rest_api_key','guard_auth_key'])->first();
-            $notification_template1 = NotificationTemplate::where('title','create appointment')->first();
+            $notification_template1 = NotificationTemplate::where('title', 'create appointment')->first();
             $msg_content = $notification_template1->msg_content;
             $mail_content = $notification_template1->mail_content;
             $detail1['User_Name'] = auth()->user()->name;
@@ -76,38 +76,38 @@ class UserApiController extends Controller
             $mail = str_replace($content, $detail1, $mail_content);
             $message = str_replace($content, $detail1, $msg_content);
             $user = AppUsers::find($reqData['user_id']);
-            $owner=  ParkingOwner::where('id',$request->owner_id)->first()->device_token;
+            $owner =  ParkingOwner::where('id', $request->owner_id)->first()->device_token;
             $userId = $user['device_token'];
-           
-            $ownerheader=  'New user booked  Your space';
-            $ownermsg='Space is ' .$spaceData['title'];
-            $guardheader=  'New user booked  Your space';
-            $guardmsg='Space is ' .$spaceData['title'];
-            $guard=ParkingGuard::where('owner_id',$request->owner_id)->where('space_id',$request->space_id)->first()->device_token;
+
+            $ownerheader =  'New user booked  Your space';
+            $ownermsg = 'Space is ' .$spaceData['title'];
+            $guardheader =  'New user booked  Your space';
+            $guardmsg = 'Space is ' .$spaceData['title'];
+            $guard = ParkingGuard::where('owner_id', $request->owner_id)->where('space_id', $request->space_id)->first()->device_token;
             if (isset($userId) && $app->notification == 1) {
                 try {
                     $content1 = array(
                         "en" => $message
                         );
-                    
+
                     $fields1 = array(
                         'app_id' => $app->app_id,
                         'include_player_ids' => array($userId),
                         'data' => null,
                         'contents' => $content1
                     );
-                    
+
                     $fields1 = json_encode($fields1);
-    
+
                     $ch = curl_init();
                     curl_setopt($ch, CURLOPT_URL, "https://onesignal.com/api/v1/notifications");
                     curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-Type: application/json; charset=utf-8'));
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-                    curl_setopt($ch, CURLOPT_HEADER, FALSE);
-                    curl_setopt($ch, CURLOPT_POST, TRUE);
+                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                    curl_setopt($ch, CURLOPT_HEADER, false);
+                    curl_setopt($ch, CURLOPT_POST, true);
                     curl_setopt($ch, CURLOPT_POSTFIELDS, $fields1);
-                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
-            
+                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+
                     $response = curl_exec($ch);
                     curl_close($ch);
                 } catch (\Throwable $th) {
@@ -118,70 +118,70 @@ class UserApiController extends Controller
                     $content1 = array(
                         "en" => $guardmsg
                         );
-                    
+
                     $fields1 = array(
                         'app_id' => $app->guard_app_id,
                         'include_player_ids' => array($guard),
                         'data' => null,
                         'contents' => $content1
                     );
-                    
+
                     $fields1 = json_encode($fields1);
-    
+
                     $ch = curl_init();
                     curl_setopt($ch, CURLOPT_URL, "https://onesignal.com/api/v1/notifications");
                     curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-Type: application/json; charset=utf-8'));
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-                    curl_setopt($ch, CURLOPT_HEADER, FALSE);
-                    curl_setopt($ch, CURLOPT_POST, TRUE);
+                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                    curl_setopt($ch, CURLOPT_HEADER, false);
+                    curl_setopt($ch, CURLOPT_POST, true);
                     curl_setopt($ch, CURLOPT_POSTFIELDS, $fields1);
-                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
-            
+                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+
                     $response = curl_exec($ch);
                     curl_close($ch);
                 } catch (\Throwable $th) {
-                }               
+                }
             }
             if (isset($owner) && $app->notification == 1) {
                 try {
                     $content1 = array(
                         "en" => $ownermsg
                         );
-                    
+
                     $fields1 = array(
                         'app_id' => $app->owner_app_id,
                         'include_player_ids' => array($owner),
                         'data' => null,
                         'contents' => $content1
                     );
-                    
+
                     $fields1 = json_encode($fields1);
-    
+
                     $ch = curl_init();
                     curl_setopt($ch, CURLOPT_URL, "https://onesignal.com/api/v1/notifications");
                     curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-Type: application/json; charset=utf-8'));
-                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-                    curl_setopt($ch, CURLOPT_HEADER, FALSE);
-                    curl_setopt($ch, CURLOPT_POST, TRUE);
+                    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                    curl_setopt($ch, CURLOPT_HEADER, false);
+                    curl_setopt($ch, CURLOPT_POST, true);
                     curl_setopt($ch, CURLOPT_POSTFIELDS, $fields1);
-                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
-            
+                    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+
                     $response = curl_exec($ch);
                     curl_close($ch);
                 } catch (\Throwable $th) {
-                }       
+                }
             }
         } catch (\Throwable $th) {
             //throw $th;
         }
         $header = "Reminder from  " . $spaceData['title'];
         $text = 'Your parking with ' . $spaceData['title'] . ' is schedule at :- ' . $reqData['arriving_time'];
-       
+
         $data['header'] = $header;
         $data['text'] = $text;
         return response()->json(['msg' => 'Thanks', 'data' => $data, 'success' => true], 200);
     }
-    
+
     public function bookingCancel($id)
     {
         $data = ParkingBooking::find($id);
@@ -194,7 +194,7 @@ class UserApiController extends Controller
             $notification_template1 = NotificationTemplate::where('title', 'cancel appointment')->first();
             $msg_content = $notification_template1->msg_content;
             $detail1['spaceName'] = $data['space']['title'];
-            $detail1['user']=$appuser ;
+            $detail1['user'] = $appuser ;
             $content = ["{spaceName}","{user}"];
             $message = str_replace($content, $detail1, $msg_content);
             $header =  'Sorry for inconvenience';
@@ -212,15 +212,15 @@ class UserApiController extends Controller
                     'contents' => $content1
                 );
                 $fields1 = json_encode($fields1);
-                
+
                 $ch = curl_init();
                 curl_setopt($ch, CURLOPT_URL, "https://onesignal.com/api/v1/notifications");
                 curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-Type: application/json; charset=utf-8'));
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-                curl_setopt($ch, CURLOPT_HEADER, FALSE);
-                curl_setopt($ch, CURLOPT_POST, TRUE);
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_HEADER, false);
+                curl_setopt($ch, CURLOPT_POST, true);
                 curl_setopt($ch, CURLOPT_POSTFIELDS, $fields1);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
                 $response = curl_exec($ch);
                 curl_close($ch);
             }
@@ -300,12 +300,10 @@ class UserApiController extends Controller
     public function deleteAccount()
     {
         $user = auth()->user();
-        $booking = ParkingBooking::where('user_id',$user->id)->where('payment_status',0)->first();
-        if(isset($booking) && $user->email == 'demouser@saasmonks.in')
-        {
+        $booking = ParkingBooking::where('user_id', $user->id)->where('payment_status', 0)->first();
+        if (isset($booking) && $user->email == 'demouser@saasmonks.in') {
             return response()->json(['success' => false,'message' => 'Account Cant\'t Delete']);
-        }
-        else{
+        } else {
             $timezone = AdminSetting::first()->timezone;
             $user->name = 'Deleted User';
             $user->email = ' deleteduser_'.Carbon::now($timezone)->format('Y_m_d_H_i_s').'@saasmonks.in';
@@ -313,7 +311,7 @@ class UserApiController extends Controller
             $user->verified = 0;
             $user->status = 0;
             $user->save();
-            Auth::user()->tokens->each(function ($token,$key) {
+            Auth::user()->tokens->each(function ($token, $key) {
                 $token->delete();
             });
         }
@@ -321,7 +319,7 @@ class UserApiController extends Controller
     }
     public function settingShow($id)
     {
-        $settings = ParkingOwnerSetting::where('owner_id',$id)->first();
+        $settings = ParkingOwnerSetting::where('owner_id', $id)->first();
         return response()->json(['msg' => 'Setting Updated', 'data' => $settings, 'success' => true], 200);
     }
     public function allSetting()
@@ -352,14 +350,14 @@ class UserApiController extends Controller
             Config::set('mail', $config);
             $gard->notify(new SendPassword($password));
             return response()->json(['msg' => 'Password send to your email address', 'data' => null, 'success' => true], 200);
-        } 
+        }
         return response()->json(['msg' => 'No User Found ', 'data' => null, 'success' => false], 200);
 
     }
     public function storeUser(Request $request)
     {
         //
-    
+
         $request->validate([
             'email' => 'bail|required|email|unique:app_users,email',
             'name' => 'bail|required',
@@ -389,7 +387,7 @@ class UserApiController extends Controller
 
         if ($userData && $userData['verified'] === 1) {
             return response()->json(['msg' => 'You already verify ', 'data' => null, 'success' => false, 'redirect' => 'login'], 200);
-        } else if ($userData && $userData['verified'] !== 1) {
+        } elseif ($userData && $userData['verified'] !== 1) {
             $string = '0123456789';
             $string_shuffled = str_shuffle($string);
             //$password = substr($string_shuffled, 1, 4);
@@ -397,8 +395,8 @@ class UserApiController extends Controller
             $userData->phone_no = $request->phone_no;
             $message = $password . ' your verification code.';
             try {
-                $account_sid = 'SK62b9966bd6e2e40c6eaf0c1d150fcbb3'; //env("TWILIO_SID");
-                $auth_token = '1ae02d4236946be605a35f94dec3e2b0'; //env("TWILIO_AUTH_TOKEN");
+                $account_sid = 'xxxxxxxxx'; //env("TWILIO_SID");
+                $auth_token = 'xxxxxxxx'; //env("TWILIO_AUTH_TOKEN");
                 $twilio_number = '+16206282371'; //'+918356909497'; //env("TWILIO_NUMBER");
                 $client = new Client($account_sid, $auth_token);
                 $client->messages->create(
@@ -428,7 +426,7 @@ class UserApiController extends Controller
                 return response()->json(['msg' => 'Please Verify your email', 'data' => null, 'success' => false], 200);
             }
             $token = $user->createToken('PayParkOwner')->accessToken;
-            
+
             $user['device_token'] = $request->device_token;
 
             $user->save();
@@ -439,7 +437,7 @@ class UserApiController extends Controller
             return response()->json(['message' => 'Your email and password not match with record'], 401);
         }
     }
-    
+
     public function verifyMe(Request $request)
     {
         $request->validate([
@@ -451,7 +449,7 @@ class UserApiController extends Controller
         $userData = AppUsers::Where([['email', $request->email], ['phone_no', $request->phone_no]])->first();
         if ($userData && $userData['verified'] === 1) {
             return response()->json(['msg' => 'You already verify ', 'data' => null, 'success' => false, 'redirect' => 'login'], 200);
-        } else if ($userData && $userData['verified'] !== 1) {
+        } elseif ($userData && $userData['verified'] !== 1) {
 
             if ($userData['OTP'] === $request->OTP) {
                 $userData->OTP = '';
@@ -479,9 +477,9 @@ class UserApiController extends Controller
             array_push($array, $value['id']);
         }
         $temp = [];
-        $data = ParkingSpace::withCount(['reviews'])->where('verified',1)->where('status', 1)->whereIn('owner_id', $array)->get()->each->setAppends(['avg_rating']);
-        foreach ($data as  $ps) {
-            $ps['distance'] = (new AppHelper)->distance($ps->lat, $ps->lng, $request->lat, $request->lng, 'K');
+        $data = ParkingSpace::withCount(['reviews'])->where('verified', 1)->where('status', 1)->whereIn('owner_id', $array)->get()->each->setAppends(['avg_rating']);
+        foreach ($data as $ps) {
+            $ps['distance'] = (new AppHelper())->distance($ps->lat, $ps->lng, $request->lat, $request->lng, 'K');
             if ($ps['distance'] > 10) {
             }
             // Get the lowest rate from the rate chart
@@ -489,7 +487,7 @@ class UserApiController extends Controller
                 ->orderBy('rate', 'asc')
                 ->value('rate');
         }
-        $data = $data->sortBy('distance')->toArray();       
+        $data = $data->sortBy('distance')->toArray();
         $data = array_values($data);
 
         return response()->json(['msg' => null, 'data' => $data, 'success' => true], 200);
@@ -501,7 +499,7 @@ class UserApiController extends Controller
             'lng' => 'required',
         ]);
         $ps = ParkingSpace::withCount(['reviews'])->with(['reviews.user', 'images'])->findOrFail($id)->setAppends(['facilitiesData', 'avg_rating']);
-        $ps['distance'] = (new AppHelper)->distance($ps->lat, $ps->lng, $request->lat, $request->lng, 'K');
+        $ps['distance'] = (new AppHelper())->distance($ps->lat, $ps->lng, $request->lat, $request->lng, 'K');
         $ps['base_price'] = RateChart::where('parking_space', $id)
                 ->orderBy('rate', 'asc')
                 ->value('rate');
@@ -514,8 +512,8 @@ class UserApiController extends Controller
         $end =  Carbon::parse($request->endTime)->format('Y-m-d H:i:s');
 
         $ps = SpaceZone::with(['slots'])->where('space_id', $id)->get();
-      
-        foreach ($ps as  $value) {
+
+        foreach ($ps as $value) {
             foreach ($value['slots'] as &$slot) {
                 $booking = ParkingBooking::where('slot_id', $slot['id'])->whereIn('status', [0, 1])->get();
                 if (count($booking) > 0) {
@@ -527,7 +525,7 @@ class UserApiController extends Controller
                         if ($st->between($a_date, $l_date)) {
                             $slot['available'] = false;
                         } else {
-                            $slot['available'] = true;                            
+                            $slot['available'] = true;
                         }
                     }
                 } else {
@@ -545,7 +543,7 @@ class UserApiController extends Controller
     {
         $pp = AdminSetting::get()->first();
         return response()->json(['msg' => null, 'data' => $pp, 'success' => true], 200);
-    } 
+    }
 
     public function calculatePrice(Request $request)
     {
@@ -728,7 +726,7 @@ class UserApiController extends Controller
             ->get();
 
         $settings = AdminSetting::first('currency');
-        
+
         return response()->json([
             'msg' => null,
             'currentMemberships' => $currentMemberships,
@@ -737,5 +735,5 @@ class UserApiController extends Controller
             'success' => true,
         ]);
     }
-    
+
 }
